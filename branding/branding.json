@@ -1,0 +1,13 @@
+{
+  "appName": "Driveline Maps",
+  "appId": "com.rocklandautotek.drivelinemaps",
+  "company": "Rockland AutoTek",
+  "phone": "(845) 459-0931",
+  "website": "",
+  "email": "",
+  "regions": [
+    "New York",
+    "New Jersey",
+    "US_Connecticut"
+  ]
+}

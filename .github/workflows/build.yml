@@ -1,0 +1,131 @@
+name: Build Driveline Maps
+
+# Run it from the Actions tab: "Build Driveline Maps" > Run workflow.
+# It takes about 1-2 hours (the map engine is a big C++ project).
+on:
+  workflow_dispatch:
+    inputs:
+      comaps_tag:
+        description: "CoMaps release to build from (latest = newest Android release)"
+        default: "latest"
+      map_pack:
+        description: "Also make the USB map pack for the regions in branding.json"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  JAVA_HOME: /usr/lib/jvm/temurin-21-jdk-amd64
+  SKIP_MAP_DOWNLOAD: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Get this repo (branding + scripts)
+        uses: actions/checkout@v4
+        with:
+          path: branding-repo
+
+      - name: Pick the CoMaps release
+        id: tag
+        shell: bash
+        run: |
+          T="${{ github.event.inputs.comaps_tag }}"
+          if [ -z "$T" ] || [ "$T" = "latest" ]; then
+            T=$(git ls-remote --tags https://github.com/comaps/comaps.git | awk '{print $2}' | sed 's#refs/tags/##' \
+                | grep -E '^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9]+$' | sort -V | tail -1)
+          fi
+          echo "Building from CoMaps $T"
+          echo "tag=$T" >> "$GITHUB_OUTPUT"
+
+      - name: Get CoMaps source
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ steps.tag.outputs.tag }}" https://github.com/comaps/comaps.git comaps
+          cd comaps
+          git submodule update --depth 1 --init --recursive --jobs=16
+
+      - name: Install build tools
+        shell: bash
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ninja-build python3-venv python3-pip optipng zlib1g-dev icu-devtools zip \
+            qt6-base-dev qt6-declarative-dev qt6-positioning-dev libqt6svg6-dev \
+            libfreetype-dev libharfbuzz-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+          pip install "protobuf<3.21" pillow --break-system-packages
+
+      - name: Make the USB map pack
+        if: ${{ github.event.inputs.map_pack != 'false' }}
+        shell: bash
+        run: python3 branding-repo/tools/make_map_pack.py comaps mappack
+
+      - name: Rebrand to Driveline Maps
+        shell: bash
+        run: python3 branding-repo/tools/rebrand.py comaps
+
+      - name: Configure
+        shell: bash
+        working-directory: comaps
+        run: ./configure.sh
+
+      - name: Signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Add the KEYSTORE_B64, STORE_PASS, KEY_ALIAS and KEY_PASS secrets first (see README)."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "DM_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Cache compiler output
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: driveline-maps
+          max-size: 2G
+
+      - name: Build the APK (arm32 + arm64, works on any head unit)
+        shell: bash
+        working-directory: comaps/android
+        env:
+          DM_STORE_PASS: ${{ secrets.STORE_PASS }}
+          DM_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          DM_KEY_PASS: ${{ secrets.KEY_PASS }}
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: ./gradlew -Parm32 -Parm64 assembleWebRelease
+
+      - name: Collect files
+        id: out
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp comaps/android/app/build/outputs/apk/web/release/*.apk dist/DrivelineMaps.apk
+          if [ -d mappack/DrivelineMaps ]; then
+            (cd mappack && zip -r -0 ../dist/DrivelineMaps-USB-maps.zip DrivelineMaps)
+          fi
+          ls -la dist
+          echo "ver=$(date +%Y.%m.%d)-${{ steps.tag.outputs.tag }}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrivelineMaps-apk
+          path: dist/DrivelineMaps.apk
+
+      - name: Publish release (APK + USB map pack)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Driveline Maps ${{ steps.out.outputs.ver }}
+          body: |
+            Built from CoMaps ${{ steps.tag.outputs.tag }}.
+            DrivelineMaps.apk: install on the head unit.
+            DrivelineMaps-USB-maps.zip: unzip, copy the DrivelineMaps folder to a USB stick, then in the app use menu > Import maps from USB.
+          files: dist/*
