@@ -106,15 +106,20 @@ def main():
     <string name="branding_credits">{xml_text(name)} is built on CoMaps, free and open-source software (Apache License 2.0). Map data © OpenStreetMap contributors.</string>
     <string name="branding_headline">Offline maps and navigation</string>
     <string name="branding_import_menu">Import maps from USB</string>
-    <string name="branding_import_intro">Plug in the USB stick or SD card with the DrivelineMaps folder, then tap Choose and select the stick (or the DrivelineMaps folder on it).</string>
-    <string name="branding_import_pick">Choose USB stick</string>
+    <string name="branding_import_intro">No DrivelineMaps folder found yet. Plug in the USB stick or SD card with the DrivelineMaps folder on it, wait a few seconds, then tap Search again.</string>
+    <string name="branding_import_pick">Choose folder manually</string>
+    <string name="branding_import_need_access">To read maps from the USB stick, allow file access for this app.</string>
+    <string name="branding_import_allow">Allow file access</string>
+    <string name="branding_import_search_again">Search again</string>
+    <string name="branding_import_found">Found maps in %1$s</string>
+    <string name="branding_import_start">Import maps</string>
     <string name="branding_import_looking">Looking for maps…</string>
     <string name="branding_import_copying">Copying %1$s…</string>
     <string name="branding_import_none">No maps found there. Pick the stick that has the DrivelineMaps folder.</string>
     <string name="branding_import_done">%1$d map files ready. Tap Open map to start.</string>
     <string name="branding_import_failed">Import stopped: %1$s</string>
     <string name="branding_import_open_map">Open map</string>
-    <string name="branding_import_no_picker">This device has no folder picker. Copy the maps with a file manager instead.</string>
+    <string name="branding_import_no_picker">No folder was chosen (this unit may not have a folder picker). Use Search again with the USB stick plugged in.</string>
 </resources>
 """
     (res / "values" / "branding_strings.xml").write_text(strings, encoding="utf-8")
@@ -201,6 +206,12 @@ def main():
     for f in (BR / "java").glob("*.java"):
         shutil.copyfile(f, java / f.name)
     manifest = app / "src" / "main" / "AndroidManifest.xml"
+    # read the USB stick directly (many head units have no working folder picker)
+    patch(manifest, '''      android:name="android.permission.READ_EXTERNAL_STORAGE"
+      android:maxSdkVersion="22" />''', '''      android:name="android.permission.READ_EXTERNAL_STORAGE" />
+  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+      tools:ignore="ScopedStorage" />''')
+    patch(manifest, '<application\n', '<application\n      android:requestLegacyExternalStorage="true"\n')
     patch(manifest, '''    <activity
         android:name="app.organicmaps.DownloadResourcesLegacyActivity"''', '''    <activity
         android:name="app.organicmaps.UsbMapImportActivity"
