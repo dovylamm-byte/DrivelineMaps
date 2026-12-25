@@ -8,8 +8,12 @@ on:
       comaps_tag:
         description: "CoMaps release to build from (latest = newest Android release)"
         default: "latest"
+      preload_maps:
+        description: "Put the maps inside the APK (ready to go on first start)"
+        type: boolean
+        default: true
       map_pack:
-        description: "Also make the USB map pack for the regions in branding.json"
+        description: "Also make the USB map pack zip (for updating maps without reinstalling)"
         type: boolean
         default: true
 
@@ -58,14 +62,29 @@ jobs:
             libfreetype-dev libharfbuzz-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
           pip install "protobuf<3.21" pillow --break-system-packages
 
-      - name: Make the USB map pack
-        if: ${{ github.event.inputs.map_pack != 'false' }}
+      - name: Download the maps
+        if: ${{ github.event.inputs.map_pack != 'false' || github.event.inputs.preload_maps != 'false' }}
         shell: bash
         run: python3 branding-repo/tools/make_map_pack.py comaps mappack
 
       - name: Rebrand to Driveline Maps
         shell: bash
         run: python3 branding-repo/tools/rebrand.py comaps
+
+      - name: Put the maps inside the APK
+        if: ${{ github.event.inputs.preload_maps != 'false' }}
+        shell: bash
+        run: |
+          A=comaps/android/app/src/main/assets
+          V=$(ls mappack/DrivelineMaps | grep -E '^[0-9]{6}$' | head -1)
+          mkdir -p "$A/DrivelineMaps/$V"
+          # World + coastlines: read straight from the APK by the map engine
+          cp mappack/DrivelineMaps/$V/World.mwm mappack/DrivelineMaps/$V/WorldCoasts.mwm "$A/"
+          # region maps: copied out once on first start
+          for f in mappack/DrivelineMaps/$V/*.mwm; do
+            case "$(basename "$f")" in World.mwm|WorldCoasts.mwm) ;; *) cp "$f" "$A/DrivelineMaps/$V/" ;; esac
+          done
+          du -sh "$A"
 
       - name: Configure
         shell: bash
@@ -107,7 +126,7 @@ jobs:
         run: |
           mkdir -p dist
           cp comaps/android/app/build/outputs/apk/web/release/*.apk dist/DrivelineMaps.apk
-          if [ -d mappack/DrivelineMaps ]; then
+          if [ "${{ github.event.inputs.map_pack }}" != "false" ] && [ -d mappack/DrivelineMaps ]; then
             (cd mappack && zip -r -0 ../dist/DrivelineMaps-USB-maps.zip DrivelineMaps)
           fi
           ls -la dist
@@ -126,6 +145,6 @@ jobs:
           name: Driveline Maps ${{ steps.out.outputs.ver }}
           body: |
             Built from CoMaps ${{ steps.tag.outputs.tag }}.
-            DrivelineMaps.apk: install on the head unit.
+            DrivelineMaps.apk: install on the head unit. If built with preloaded maps, it opens with the maps ready (the first start takes a minute to set them up).
             DrivelineMaps-USB-maps.zip: unzip, copy the DrivelineMaps folder to a USB stick, then in the app use menu > Import maps from USB.
           files: dist/*

@@ -119,6 +119,7 @@ def main():
     <string name="branding_import_done">%1$d map files ready. Tap Open map to start.</string>
     <string name="branding_import_failed">Import stopped: %1$s</string>
     <string name="branding_import_open_map">Open map</string>
+    <string name="branding_setup_maps">Setting up your maps… %1$d%%</string>
     <string name="branding_import_no_picker">No folder was chosen (this unit may not have a folder picker). Use Search again with the USB stick plugged in.</string>
 </resources>
 """
@@ -233,6 +234,17 @@ def main():
                                         this::onDownloadMapsOptionSelected));
       items.add(new MenuBottomSheetItem(R.string.branding_import_menu, R.drawable.ic_download,
                                         () -> startActivity(new Intent(this, UsbMapImportActivity.class))));''')
+    # preloaded build: copy the maps that ship in the APK before the map engine starts
+    patch(java / "SplashActivity.java", '''  private void init()
+  {
+    MwmApplication app = MwmApplication.from(this);''', '''  private void init()
+  {
+    if (BundledMaps.needsExtract(this))
+    {
+      BundledMaps.extractAsync(this, (android.widget.TextView) findViewById(R.id.tv__splash_subtitle), this::init);
+      return;
+    }
+    MwmApplication app = MwmApplication.from(this);''')
     # first start: the big button imports from USB instead of downloading from the internet
     patch(java / "DownloadResourcesLegacyActivity.java", '''    mBtnListeners[DOWNLOAD] = v -> onDownloadClicked();
     mBtnNames[DOWNLOAD] = getString(R.string.download);''', '''    mBtnListeners[DOWNLOAD] = v -> startActivity(new Intent(this, UsbMapImportActivity.class));
